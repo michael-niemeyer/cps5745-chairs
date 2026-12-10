@@ -1,0 +1,352 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Chairs: ModelNet40 meshes and IKEA furniture data</title>
+<style>
+  :root {
+    --bg: #f6f5f2; --panel: #ffffff; --ink: #1d232a; --muted: #5d6670; --line: #dcdcd6;
+    --accent: #2f6f8f; --accent-soft: #a9cbdb; --sale: #c0633a; --mesh: #8a5a9e;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 15px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; color: var(--ink); background: var(--bg); }
+  header { padding: 20px 28px 8px; }
+  header h1 { margin: 0 0 4px; font-size: 24px; }
+  header p { margin: 0; color: var(--muted); max-width: 900px; }
+  main { display: grid; grid-template-columns: minmax(360px, 1fr) minmax(420px, 1.25fr); gap: 18px; padding: 16px 28px 28px; }
+  @media (max-width: 1000px) { main { grid-template-columns: 1fr; } }
+  .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; }
+  .panel h2 { font-size: 16px; margin: 0 0 8px; }
+  .panel .note { color: var(--muted); font-size: 13px; margin: 6px 0 0; }
+  .controls { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; margin-bottom: 10px; }
+  label { font-size: 14px; }
+  select, button { font: inherit; padding: 4px 8px; border: 1px solid var(--line); border-radius: 6px; background: #fff; }
+  #viewer { width: 100%; height: 420px; border-radius: 8px; background: #eef1f3; position: relative; overflow: hidden; }
+  #viewer .status { position: absolute; inset: auto 10px 10px auto; font-size: 12px; color: var(--muted); }
+  table { border-collapse: collapse; width: 100%; font-size: 14px; margin-top: 10px; }
+  th, td { text-align: left; padding: 4px 6px; border-bottom: 1px solid var(--line); }
+  td.num { text-align: right; font-variant-numeric: tabular-nums; }
+  .charts { display: grid; gap: 18px; }
+  svg text { fill: var(--ink); }
+  .axis text { font-size: 12px; fill: var(--muted); }
+  .axis path, .axis line { stroke: #b9bcbf; }
+  .axis-label { font-size: 12px; fill: var(--muted); }
+  .bar { fill: var(--accent-soft); cursor: pointer; }
+  .bar.selected { fill: var(--accent); }
+  .bar:hover { fill: var(--accent); opacity: .85; }
+  .dot { stroke: #fff; stroke-width: .6; }
+  #tooltip { position: fixed; pointer-events: none; background: #1d232a; color: #fff; padding: 6px 9px; border-radius: 6px; font-size: 13px; max-width: 280px; opacity: 0; transition: opacity .1s; z-index: 10; }
+  footer { padding: 0 28px 28px; color: var(--muted); font-size: 13px; }
+  footer a, .panel a { color: var(--accent); }
+  .legend span { display: inline-flex; align-items: center; gap: 5px; margin-right: 14px; font-size: 13px; color: var(--muted); }
+  .legend i { width: 10px; height: 10px; border-radius: 50%; display: inline-block; }
+</style>
+<script type="importmap">
+{ "imports": {
+  "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+} }
+</script>
+<script src="https://cdn.jsdelivr.net/npm/d3@7.9.0/dist/d3.min.js"></script>
+</head>
+<body>
+<header>
+  <h1>Chairs: five ModelNet40 meshes beside IKEA furniture data</h1>
+  <p>The meshes are real ModelNet40 chairs in model-coordinate units with no established physical scale.
+     The furniture table is a separate Kaggle dataset (prices in SAR, sizes in cm). No mesh is matched to a product;
+     they are compared only through a unit-free shape ratio.</p>
+</header>
+
+<main>
+  <section class="panel">
+    <h2>Mesh viewer</h2>
+    <div class="controls">
+      <label>Mesh <select id="meshSelect"></select></label>
+      <label><input type="checkbox" id="wireToggle"> Wireframe</label>
+      <label><input type="checkbox" id="boxToggle" checked> Bounding box</label>
+    </div>
+    <div id="viewer"><div class="status" id="viewerStatus">Loading…</div></div>
+    <p class="note">Drag to rotate, scroll to zoom. Z is treated as up (ModelNet convention).</p>
+    <table id="measureTable"></table>
+    <p class="note" id="meshSource"></p>
+  </section>
+
+  <section class="charts">
+    <div class="panel">
+      <h2>Furniture data filter</h2>
+      <div class="controls">
+        <label>Category <select id="categorySelect"></select></label>
+        <label><input type="checkbox" id="saleToggle"> Only items with a previous (higher) price</label>
+      </div>
+      <p class="note" id="filterSummary"></p>
+    </div>
+
+    <div class="panel">
+      <h2>Median price by category</h2>
+      <div id="barChart"></div>
+      <p class="note">Click a bar to filter the other charts. Counts are listings; an item can appear in more than one category.</p>
+    </div>
+
+    <div class="panel">
+      <h2>Height vs. price</h2>
+      <div class="legend"><span><i style="background:var(--accent)"></i>regular price</span><span><i style="background:var(--sale)"></i>has previous price</span></div>
+      <div id="scatterChart"></div>
+      <p class="note">Only rows with a listed height. Price axis is logarithmic.</p>
+    </div>
+
+    <div class="panel">
+      <h2>Shape ratio: height ÷ footprint</h2>
+      <div id="histChart"></div>
+      <p class="note">Footprint = the larger of width and depth. The ratio has no units, so the selected mesh
+        (purple line) can be placed on the same axis as the cm-measured products.</p>
+    </div>
+  </section>
+</main>
+
+<footer id="sources"></footer>
+<div id="tooltip"></div>
+
+<script type="module">
+import * as THREE from "three";
+import { OrbitControls } from "three/addons/controls/OrbitControls.js";
+
+const state = { meshes: [], currentMesh: null, categories: [], furniture: [], category: "Chairs", saleOnly: false };
+const tooltip = d3.select("#tooltip");
+const fmt = d3.format(",.0f"), fmt2 = d3.format(",.2f"), fmt3 = d3.format(".3f");
+
+function showTip(event, html) {
+  tooltip.html(html).style("opacity", 1)
+    .style("left", Math.min(event.clientX + 14, window.innerWidth - 290) + "px")
+    .style("top", (event.clientY + 14) + "px");
+}
+function hideTip() { tooltip.style("opacity", 0); }
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+
+/* ---------------- Three.js viewer ---------------- */
+const viewerEl = document.getElementById("viewer");
+const statusEl = document.getElementById("viewerStatus");
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+viewerEl.prepend(renderer.domElement);
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0xeef1f3);
+const camera = new THREE.PerspectiveCamera(40, 1, 0.1, 10000);
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.enableDamping = true;
+scene.add(new THREE.HemisphereLight(0xffffff, 0x8899aa, 1.1));
+const sun = new THREE.DirectionalLight(0xffffff, 1.4);
+sun.position.set(1, 2, 1.5);
+scene.add(sun);
+
+const zUp = new THREE.Group();          // rotate ModelNet Z-up into Three.js Y-up
+zUp.rotation.x = -Math.PI / 2;
+scene.add(zUp);
+let meshObj = null, boxObj = null;
+
+function resize() {
+  const w = viewerEl.clientWidth, h = viewerEl.clientHeight;
+  renderer.setSize(w, h);
+  camera.aspect = w / h;
+  camera.updateProjectionMatrix();
+}
+new ResizeObserver(resize).observe(viewerEl);
+renderer.setAnimationLoop(() => { controls.update(); renderer.render(scene, camera); });
+
+async function loadMesh(modelId) {
+  statusEl.textContent = "Loading " + modelId + "…";
+  const res = await fetch("/api/meshes/" + encodeURIComponent(modelId));
+  if (!res.ok) { statusEl.textContent = "Could not load " + modelId; return; }
+  const data = await res.json();
+
+  const positions = new Float32Array(data.vertices.flat());
+  const index = new Uint32Array(data.triangles.flat());
+  const geom = new THREE.BufferGeometry();
+  geom.setAttribute("position", new THREE.BufferAttribute(positions, 3));
+  geom.setIndex(new THREE.BufferAttribute(index, 1));
+  geom.computeBoundingBox();
+  const center = new THREE.Vector3();
+  geom.boundingBox.getCenter(center);
+  geom.translate(-center.x, -center.y, -center.z);   // display only; stored vertices are unchanged
+  geom.computeVertexNormals();
+  geom.computeBoundingSphere();
+
+  if (meshObj) { zUp.remove(meshObj); meshObj.geometry.dispose(); meshObj.material.dispose(); }
+  if (boxObj) { zUp.remove(boxObj); boxObj.geometry.dispose(); }
+
+  meshObj = new THREE.Mesh(geom, new THREE.MeshStandardMaterial({
+    color: 0x9fb7c4, roughness: 0.7, metalness: 0.05, flatShading: true,
+    side: THREE.DoubleSide,              // meshes are not watertight; show both faces
+    wireframe: document.getElementById("wireToggle").checked,
+  }));
+  zUp.add(meshObj);
+  boxObj = new THREE.Box3Helper(new THREE.Box3().setFromBufferAttribute(geom.attributes.position), 0x2f6f8f);
+  boxObj.visible = document.getElementById("boxToggle").checked;
+  zUp.add(boxObj);
+
+  const r = geom.boundingSphere.radius;
+  camera.near = r / 100; camera.far = r * 100;
+  camera.position.set(r * 1.6, r * 1.1, r * 2.0);
+  camera.updateProjectionMatrix();
+  controls.target.set(0, 0, 0);
+  controls.update();
+  statusEl.textContent = `${data.model_id}: ${data.triangles.length.toLocaleString()} triangles`;
+}
+
+document.getElementById("wireToggle").addEventListener("change", e => { if (meshObj) meshObj.material.wireframe = e.target.checked; });
+document.getElementById("boxToggle").addEventListener("change", e => { if (boxObj) boxObj.visible = e.target.checked; });
+
+function renderMeasurements(m) {
+  const rows = [
+    ["Vertices", fmt(m.vertices)], ["Triangles", fmt(m.triangles)],
+    ["Extent X (model units)", fmt2(m.extent_x)], ["Extent Y (model units)", fmt2(m.extent_y)],
+    ["Extent Z / height (model units)", fmt2(m.extent_z)],
+    ["Surface area (model units²)", fmt(m.surface_area)],
+    ["Watertight", m.watertight ? "Yes" : "No"],
+    ["Height ÷ footprint (unitless)", fmt3(m.height_to_footprint)],
+  ];
+  d3.select("#measureTable").html("<tr><th>Measurement</th><th style='text-align:right'>" + esc(m.model_id) + "</th></tr>" +
+    rows.map(([k, v]) => `<tr><td>${k}</td><td class="num">${v}</td></tr>`).join(""));
+  d3.select("#meshSource").html(`Source: <a href="${esc(m.source_url)}" target="_blank" rel="noopener">${esc(m.filename)}</a>
+    (${fmt(m.bytes)} bytes, ModelNet40 via instructor folder). Units: ${esc(m.units)}.`);
+}
+
+/* ---------------- D3 charts ---------------- */
+function filteredRows() {
+  let rows = state.furniture;
+  if (state.category !== "All") rows = rows.filter(r => r.category === state.category);
+  if (state.saleOnly) rows = rows.filter(r => r.on_sale);
+  return rows;
+}
+
+function chartFrame(sel, height, margin) {
+  const el = document.querySelector(sel);
+  const width = Math.max(320, el.clientWidth);
+  d3.select(el).selectAll("*").remove();
+  const svg = d3.select(el).append("svg").attr("width", width).attr("height", height);
+  const g = svg.append("g").attr("transform", `translate(${margin.left},${margin.top})`);
+  return { svg, g, w: width - margin.left - margin.right, h: height - margin.top - margin.bottom };
+}
+
+function renderBar() {
+  const data = state.categories;
+  const margin = { top: 6, right: 70, bottom: 40, left: 230 };
+  const { g, w, h } = chartFrame("#barChart", Math.max(220, data.length * 22 + 50), margin);
+  const x = d3.scaleLinear().domain([0, d3.max(data, d => d.median_price)]).nice().range([0, w]);
+  const y = d3.scaleBand().domain(data.map(d => d.category)).range([0, h]).padding(0.18);
+  g.append("g").attr("class", "axis").call(d3.axisLeft(y).tickSizeOuter(0));
+  g.append("g").attr("class", "axis").attr("transform", `translate(0,${h})`).call(d3.axisBottom(x).ticks(5));
+  g.append("text").attr("class", "axis-label").attr("x", w / 2).attr("y", h + 34).attr("text-anchor", "middle").text("Median listed price (SAR)");
+  g.selectAll("rect").data(data).join("rect")
+    .attr("class", d => "bar" + (d.category === state.category ? " selected" : ""))
+    .attr("x", 0).attr("y", d => y(d.category)).attr("height", y.bandwidth()).attr("width", d => x(d.median_price))
+    .on("mousemove", (e, d) => showTip(e, `<b>${esc(d.category)}</b><br>Median: ${fmt(d.median_price)} SAR<br>Range: ${fmt(d.min_price)}–${fmt(d.max_price)} SAR<br>Listings: ${fmt(d.listings)}`))
+    .on("mouseleave", hideTip)
+    .on("click", (e, d) => setCategory(state.category === d.category ? "All" : d.category));
+  g.selectAll("text.count").data(data).join("text").attr("class", "axis-label count")
+    .attr("x", d => x(d.median_price) + 5).attr("y", d => y(d.category) + y.bandwidth() / 2 + 4)
+    .text(d => "n=" + d.listings);
+}
+
+function renderScatter() {
+  const rows = filteredRows().filter(r => r.height != null && r.price > 0);
+  const margin = { top: 10, right: 20, bottom: 44, left: 64 };
+  const { g, w, h } = chartFrame("#scatterChart", 320, margin);
+  if (!rows.length) { g.append("text").attr("y", 20).text("No rows with a listed height for this filter."); return; }
+  const x = d3.scaleLinear().domain([0, d3.max(rows, r => r.height)]).nice().range([0, w]);
+  const y = d3.scaleLog().domain(d3.extent(rows, r => r.price)).nice().range([h, 0]);
+  g.append("g").attr("class", "axis").attr("transform", `translate(0,${h})`).call(d3.axisBottom(x).ticks(6));
+  g.append("g").attr("class", "axis").call(d3.axisLeft(y).ticks(5, "~s"));
+  g.append("text").attr("class", "axis-label").attr("x", w / 2).attr("y", h + 36).attr("text-anchor", "middle").text("Height (cm)");
+  g.append("text").attr("class", "axis-label").attr("transform", "rotate(-90)").attr("x", -h / 2).attr("y", -48).attr("text-anchor", "middle").text("Price (SAR, log scale)");
+  g.selectAll("circle").data(rows).join("circle").attr("class", "dot")
+    .attr("cx", r => x(r.height)).attr("cy", r => y(r.price)).attr("r", 4)
+    .attr("fill", r => r.on_sale ? "var(--sale)" : "var(--accent)").attr("fill-opacity", 0.75)
+    .on("mousemove", (e, r) => showTip(e, `<b>${esc(r.name)}</b> · ${esc(r.category)}<br>${esc(r.short_description || "")}<br>
+        Price: ${fmt(r.price)} SAR${r.old_price ? ` (was ${fmt(r.old_price)})` : ""}<br>
+        H×W×D: ${r.height ?? "–"} × ${r.width ?? "–"} × ${r.depth ?? "–"} cm<br>Item ID: ${esc(r.item_id)}`))
+    .on("mouseleave", hideTip);
+}
+
+function renderHist() {
+  const rows = filteredRows().filter(r => r.height_to_footprint != null && r.height_to_footprint < 10);
+  const m = state.currentMesh;
+  const margin = { top: 22, right: 20, bottom: 44, left: 52 };
+  const { g, w, h } = chartFrame("#histChart", 280, margin);
+  if (!rows.length) { g.append("text").attr("y", 20).text("No rows with height and width/depth for this filter."); return; }
+  const values = rows.map(r => r.height_to_footprint);
+  const hi = Math.max(d3.max(values), m ? m.height_to_footprint : 0);
+  const x = d3.scaleLinear().domain([0, hi]).nice().range([0, w]);
+  const bins = d3.bin().domain(x.domain()).thresholds(x.ticks(30))(values);
+  const y = d3.scaleLinear().domain([0, d3.max(bins, b => b.length)]).nice().range([h, 0]);
+  g.append("g").attr("class", "axis").attr("transform", `translate(0,${h})`).call(d3.axisBottom(x).ticks(8));
+  g.append("g").attr("class", "axis").call(d3.axisLeft(y).ticks(5));
+  g.append("text").attr("class", "axis-label").attr("x", w / 2).attr("y", h + 36).attr("text-anchor", "middle").text("Height ÷ max(width, depth)  (unitless)");
+  g.append("text").attr("class", "axis-label").attr("transform", "rotate(-90)").attr("x", -h / 2).attr("y", -38).attr("text-anchor", "middle").text("Listings");
+  g.selectAll("rect").data(bins).join("rect").attr("class", "bar")
+    .attr("x", b => x(b.x0) + 1).attr("width", b => Math.max(0, x(b.x1) - x(b.x0) - 1))
+    .attr("y", b => y(b.length)).attr("height", b => h - y(b.length))
+    .on("mousemove", (e, b) => showTip(e, `Ratio ${fmt2(b.x0)}–${fmt2(b.x1)}<br>${b.length} listings`))
+    .on("mouseleave", hideTip);
+  if (m) {
+    const below = values.filter(v => v <= m.height_to_footprint).length;
+    const px = x(m.height_to_footprint);
+    g.append("line").attr("x1", px).attr("x2", px).attr("y1", -6).attr("y2", h).attr("stroke", "var(--mesh)").attr("stroke-width", 2.5);
+    g.append("text").attr("x", Math.max(0, Math.min(px + 5, w - 300))).attr("y", -8).attr("font-size", 12).attr("fill", "var(--mesh)")
+      .text(`${m.model_id}: ${fmt3(m.height_to_footprint)} — above ${Math.round(100 * below / values.length)}% of listings in view`);
+  }
+}
+
+function renderFilterSummary() {
+  const rows = filteredRows();
+  const med = d3.median(rows, r => r.price);
+  d3.select("#filterSummary").text(`${fmt(rows.length)} listings in view` + (rows.length ? `, median price ${fmt(med)} SAR` : ""));
+}
+
+function renderCharts() { renderBar(); renderScatter(); renderHist(); renderFilterSummary(); }
+
+async function setCategory(cat) {
+  state.category = cat;
+  document.getElementById("categorySelect").value = cat;
+  renderCharts();
+}
+
+async function selectMesh(id) {
+  state.currentMesh = state.meshes.find(m => m.model_id === id);
+  renderMeasurements(state.currentMesh);
+  renderHist();
+  await loadMesh(id);
+}
+
+/* ---------------- start ---------------- */
+async function init() {
+  const [meshes, cats, furniture, card] = await Promise.all(
+    ["/api/meshes", "/api/categories", "/api/furniture", "/api/datacard"].map(u => fetch(u).then(r => r.json())));
+  Object.assign(state, { meshes, categories: cats, furniture });
+  if (!cats.some(c => c.category === state.category)) state.category = "All";
+
+  d3.select("#meshSelect").selectAll("option").data(meshes).join("option")
+    .attr("value", m => m.model_id).text(m => `${m.model_id} (${fmt(m.triangles)} triangles)`);
+  d3.select("#categorySelect").selectAll("option").data(["All", ...cats.map(c => c.category).sort()]).join("option")
+    .attr("value", c => c).text(c => c);
+  document.getElementById("categorySelect").value = state.category;
+
+  document.getElementById("meshSelect").addEventListener("change", e => selectMesh(e.target.value));
+  document.getElementById("categorySelect").addEventListener("change", e => setCategory(e.target.value));
+  document.getElementById("saleToggle").addEventListener("change", e => { state.saleOnly = e.target.checked; renderScatter(); renderHist(); renderFilterSummary(); });
+  let t; window.addEventListener("resize", () => { clearTimeout(t); t = setTimeout(renderCharts, 150); });
+
+  d3.select("#sources").html(`<b>Sources.</b> Meshes: ModelNet40 (Wu et al., 2015), five chairs from the course folder:
+    ${meshes.map(m => `<a href="${esc(m.source_url)}" target="_blank" rel="noopener">${esc(m.filename)}</a>`).join(", ")}.
+    Furniture: <a href="${esc(card.url)}" target="_blank" rel="noopener">${esc(card.dataset)}</a> (Kaggle) —
+    license: ${esc(card.license)}; downloaded ${esc(card.version_or_download_date)};
+    ${fmt(card.rows_raw)} raw rows → ${fmt(card.rows_clean)} cleaned. Prices in SAR, dimensions in cm.
+    ${esc(card.topic_connection)}`);
+
+  renderCharts();
+  await selectMesh(meshes[0].model_id);
+}
+init().catch(err => { statusEl.textContent = "Error: " + err.message; console.error(err); });
+</script>
+</body>
+</html>

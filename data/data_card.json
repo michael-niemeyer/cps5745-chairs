@@ -1,0 +1,40 @@
+{
+  "dataset": "IKEA SA Furniture Web Scraping",
+  "url": "https://www.kaggle.com/datasets/ahmedkallam/ikea-sa-furniture-web-scraping",
+  "license": "CHECK ON KAGGLE PAGE (License field, right side of the dataset page)",
+  "version_or_download_date": "2026-12-10",
+  "raw_file": "IKEA_SA_Furniture_Web_Scrapings_sss.csv",
+  "rows_raw": 3694,
+  "rows_clean": 3694,
+  "rows_with_all_dimensions": 1899,
+  "unique_item_ids": 2962,
+  "categories": 17,
+  "columns": {
+    "item_id": "text/boolean/id",
+    "name": "text/boolean/id",
+    "category": "text/boolean/id",
+    "price": "SAR (Saudi riyal), as listed on IKEA Saudi Arabia",
+    "old_price": "SAR; present only when the item showed a previous price",
+    "on_sale": "text/boolean/id",
+    "sellable_online": "text/boolean/id",
+    "other_colors": "text/boolean/id",
+    "designer": "text/boolean/id",
+    "short_description": "text/boolean/id",
+    "width": "cm",
+    "depth": "cm",
+    "height": "cm",
+    "height_to_footprint": "unitless ratio",
+    "link": "text/boolean/id"
+  },
+  "cleaning_steps": [
+    "Dropped the exported row-index column(s): ['Unnamed: 0'].",
+    "Converted price, width, depth and height to numbers (bad values -> missing).",
+    "Parsed old_price text such as 'SR 2,375' to a number; 'No old price' -> missing.",
+    "Converted sellable_online and other_colors (Yes/No, TRUE/FALSE) to booleans.",
+    "Removed 0 rows with missing or non-positive price.",
+    "Set non-positive dimensions to missing. Missing dimensions are kept as missing, not imputed.",
+    "Removed 0 exact duplicate rows. The same item_id can appear in more than one category; those listings are kept, so category charts count listings, not unique products.",
+    "Added height_to_footprint = height / max(width, depth). It is unit-free, so it can be compared with a mesh's shape ratio without assuming the mesh is in centimetres."
+  ],
+  "topic_connection": "The meshes are ModelNet40 chairs; this table lists real furniture with prices and cm dimensions. There is no shared identifier, so no mesh is matched to any product row."
+}
